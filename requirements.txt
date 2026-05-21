@@ -1,0 +1,10 @@
+# Python dependencies for Java Upgrade Pipeline
+# Testing framework
+pytest>=7.4.0
+pytest-cov>=4.1.0
+
+# YAML parsing for OpenRewrite recipe generation
+pyyaml>=6.0
+
+# XML parsing for POM file analysis
+lxml>=4.9.0

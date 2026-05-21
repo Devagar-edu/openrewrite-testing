@@ -1,0 +1,18 @@
+[INFO] Scanning for projects...
+[INFO] 
+[INFO] ------------------< com.example:java8-project >-------------------
+[INFO] Building java8-project 1.0-SNAPSHOT
+[INFO] --------------------------------[ jar ]---------------------------------
+[INFO] 
+[INFO] --- maven-clean-plugin:3.1.0:clean (default-clean) @ java8-project ---
+[INFO] Deleting /path/to/project/target
+[INFO] 
+[INFO] --- maven-compiler-plugin:3.8.1:compile (default-compile) @ java8-project ---
+[INFO] Changes detected - recompiling the module!
+[INFO] Compiling 5 source files to /path/to/project/target/classes
+[INFO] ------------------------------------------------------------------------
+[INFO] BUILD SUCCESS
+[INFO] ------------------------------------------------------------------------
+[INFO] Total time:  3.456 s
+[INFO] Finished at: 2025-01-15T10:30:55Z
+[INFO] ------------------------------------------------------------------------

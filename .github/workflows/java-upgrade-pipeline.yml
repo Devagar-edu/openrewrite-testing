@@ -1,0 +1,401 @@
+name: Java Upgrade Pipeline
+
+on:
+  workflow_dispatch:
+    inputs:
+      target_version:
+        description: 'Target Java version (17 or 21)'
+        required: true
+        type: choice
+        options:
+          - '17'
+          - '21'
+      source_directory:
+        description: 'Path to Java source files'
+        required: true
+        type: string
+        default: 'src/main/java'
+      pom_file:
+        description: 'Path to pom.xml'
+        required: true
+        type: string
+        default: 'pom.xml'
+
+jobs:
+  upgrade-java:
+    runs-on: ubuntu-latest
+    
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v3
+      
+      - name: Set up JDK 8 (for initial build)
+        uses: actions/setup-java@v3
+        with:
+          distribution: 'temurin'
+          java-version: '8'
+      
+      - name: Set up target JDK ${{ inputs.target_version }}
+        uses: actions/setup-java@v3
+        with:
+          distribution: 'temurin'
+          java-version: ${{ inputs.target_version }}
+      
+      - name: Set up Python 3.9+
+        uses: actions/setup-python@v4
+        with:
+          python-version: '3.9'
+      
+      - name: Install Python dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+      
+      - name: Initialize pipeline log
+        run: |
+          echo "=== Java Upgrade Pipeline Started ===" | tee pipeline.log
+          echo "Target Java Version: ${{ inputs.target_version }}" | tee -a pipeline.log
+          echo "Source Directory: ${{ inputs.source_directory }}" | tee -a pipeline.log
+          echo "POM File: ${{ inputs.pom_file }}" | tee -a pipeline.log
+          echo "Timestamp: $(date -u +"%Y-%m-%dT%H:%M:%SZ")" | tee -a pipeline.log
+          echo "" | tee -a pipeline.log
+      
+      - name: Validate parameters
+        run: |
+          {
+            echo "=== Parameter Validation ==="
+            
+            # Validate target_version (should be 17 or 21)
+            if [[ "${{ inputs.target_version }}" != "17" && "${{ inputs.target_version }}" != "21" ]]; then
+              echo "ERROR: Invalid target version '${{ inputs.target_version }}'. Must be 17 or 21."
+              exit 1
+            fi
+            echo "✓ Target version is valid: ${{ inputs.target_version }}"
+            
+            # Validate source_directory exists
+            if [[ ! -d "${{ inputs.source_directory }}" ]]; then
+              echo "ERROR: Source directory does not exist: '${{ inputs.source_directory }}'"
+              echo "Please provide a valid path to the Java source files directory."
+              exit 1
+            fi
+            echo "✓ Source directory exists: ${{ inputs.source_directory }}"
+            
+            # Validate pom_file exists
+            if [[ ! -f "${{ inputs.pom_file }}" ]]; then
+              echo "ERROR: POM file does not exist: '${{ inputs.pom_file }}'"
+              echo "Please provide a valid path to the pom.xml file."
+              exit 1
+            fi
+            echo "✓ POM file exists: ${{ inputs.pom_file }}"
+            
+            echo "=== All parameter validations passed ==="
+          } 2>&1 | tee -a pipeline.log
+      
+      - name: Execute analyzer
+        id: analyzer
+        run: |
+          {
+            echo "=== Analyzer Execution Started ==="
+            echo "Start time: $(date -u +"%Y-%m-%dT%H:%M:%SZ")"
+            
+            # Execute Python analyzer script with workflow inputs
+            # Capture stdout (recipe file path) and stderr (logs/errors) separately
+            set +e  # Don't exit immediately on error, we want to capture the exit code
+            
+            ANALYZER_OUTPUT=$(python scripts/analyze_java_code.py \
+              --target-version "${{ inputs.target_version }}" \
+              --source-dir "${{ inputs.source_directory }}" \
+              --pom-file "${{ inputs.pom_file }}" \
+              2>&1)
+            
+            ANALYZER_EXIT_CODE=$?
+            set -e  # Re-enable exit on error
+            
+            # Display analyzer output
+            echo "$ANALYZER_OUTPUT"
+            
+            # Check if analyzer succeeded
+            if [[ $ANALYZER_EXIT_CODE -ne 0 ]]; then
+              echo ""
+              echo "ERROR: Analyzer failed with exit code $ANALYZER_EXIT_CODE"
+              echo "=== Analyzer Execution Failed ==="
+              exit $ANALYZER_EXIT_CODE
+            fi
+            
+            # Extract recipe file path from last line of output
+            RECIPE_PATH=$(echo "$ANALYZER_OUTPUT" | tail -n 1)
+            
+            # Verify recipe file was created
+            if [[ ! -f "$RECIPE_PATH" ]]; then
+              echo "ERROR: Analyzer reported success but recipe file not found: $RECIPE_PATH"
+              exit 1
+            fi
+            
+            echo ""
+            echo "✓ Analyzer completed successfully"
+            echo "✓ Recipe file generated: $RECIPE_PATH"
+            echo "End time: $(date -u +"%Y-%m-%dT%H:%M:%SZ")"
+            echo "=== Analyzer Execution Completed ==="
+            
+            # Export recipe path for subsequent steps
+            echo "recipe_path=$RECIPE_PATH" >> $GITHUB_OUTPUT
+          } 2>&1 | tee -a pipeline.log
+      
+      - name: Execute OpenRewrite transformations
+        id: openrewrite
+        run: |
+          {
+            echo "=== OpenRewrite Execution Started ==="
+            echo "Start time: $(date -u +"%Y-%m-%dT%H:%M:%SZ")"
+            echo "Recipe file: ${{ steps.analyzer.outputs.recipe_path }}"
+            
+            # Execute OpenRewrite Maven plugin with generated recipe
+            # Use -U to force update of snapshots/releases
+            # Continue on transformation errors (non-critical)
+            set +e  # Don't exit immediately on error
+            
+            mvn -U org.openrewrite.maven:rewrite-maven-plugin:run \
+              -Drewrite.configLocation=${{ steps.analyzer.outputs.recipe_path }} \
+              -Drewrite.activeRecipes=com.pipeline.JavaUpgradeRecipe \
+              -f ${{ inputs.pom_file }} \
+              2>&1 | tee openrewrite.log
+            
+            OPENREWRITE_EXIT_CODE=$?
+            set -e  # Re-enable exit on error
+            
+            # Log transformation results
+            if [[ $OPENREWRITE_EXIT_CODE -eq 0 ]]; then
+              echo ""
+              echo "✓ OpenRewrite transformations completed successfully"
+            else
+              echo ""
+              echo "⚠ OpenRewrite encountered errors (exit code: $OPENREWRITE_EXIT_CODE)"
+              echo "⚠ Continuing workflow - build validation will determine success"
+              echo "⚠ Check openrewrite.log for transformation warnings"
+            fi
+            
+            echo "End time: $(date -u +"%Y-%m-%dT%H:%M:%SZ")"
+            echo "=== OpenRewrite Execution Completed ==="
+            
+            # Export exit code for reference (but don't fail workflow)
+            echo "exit_code=$OPENREWRITE_EXIT_CODE" >> $GITHUB_OUTPUT
+          } 2>&1 | tee -a pipeline.log
+      
+      - name: Verify POM file updates
+        id: verify_pom
+        run: |
+          {
+            echo "=== POM File Update Verification Started ==="
+            echo "POM file: ${{ inputs.pom_file }}"
+            echo "Target version: ${{ inputs.target_version }}"
+            
+            # Check if POM file is valid XML
+            if ! xmllint --noout "${{ inputs.pom_file }}" 2>/dev/null; then
+              echo "ERROR: POM file is not valid XML after transformation"
+              exit 1
+            fi
+            echo "✓ POM file maintains valid XML formatting"
+            
+            # Verify maven.compiler.source property
+            COMPILER_SOURCE=$(xmllint --xpath "string(//*[local-name()='maven.compiler.source'])" "${{ inputs.pom_file }}" 2>/dev/null || echo "")
+            if [[ -n "$COMPILER_SOURCE" ]]; then
+              if [[ "$COMPILER_SOURCE" == "${{ inputs.target_version }}" ]]; then
+                echo "✓ maven.compiler.source updated to ${{ inputs.target_version }}"
+              else
+                echo "⚠ maven.compiler.source is '$COMPILER_SOURCE', expected '${{ inputs.target_version }}'"
+              fi
+            else
+              echo "⚠ maven.compiler.source property not found in POM"
+            fi
+            
+            # Verify maven.compiler.target property
+            COMPILER_TARGET=$(xmllint --xpath "string(//*[local-name()='maven.compiler.target'])" "${{ inputs.pom_file }}" 2>/dev/null || echo "")
+            if [[ -n "$COMPILER_TARGET" ]]; then
+              if [[ "$COMPILER_TARGET" == "${{ inputs.target_version }}" ]]; then
+                echo "✓ maven.compiler.target updated to ${{ inputs.target_version }}"
+              else
+                echo "⚠ maven.compiler.target is '$COMPILER_TARGET', expected '${{ inputs.target_version }}'"
+              fi
+            else
+              echo "⚠ maven.compiler.target property not found in POM"
+            fi
+            
+            # Verify java.version property if present
+            JAVA_VERSION=$(xmllint --xpath "string(//*[local-name()='java.version'])" "${{ inputs.pom_file }}" 2>/dev/null || echo "")
+            if [[ -n "$JAVA_VERSION" ]]; then
+              if [[ "$JAVA_VERSION" == "${{ inputs.target_version }}" ]]; then
+                echo "✓ java.version updated to ${{ inputs.target_version }}"
+              else
+                echo "⚠ java.version is '$JAVA_VERSION', expected '${{ inputs.target_version }}'"
+              fi
+            else
+              echo "ℹ java.version property not present in POM (optional)"
+            fi
+            
+            echo ""
+            echo "=== POM File Update Verification Completed ==="
+          } 2>&1 | tee -a pipeline.log
+      
+      - name: Build validation
+        id: build_validation
+        run: |
+          {
+            echo "=== Build Validation Started ==="
+            echo "Start time: $(date -u +"%Y-%m-%dT%H:%M:%SZ")"
+            BUILD_START_TIME=$(date +%s)
+            
+            # Set JAVA_HOME to target JDK version
+            # GitHub Actions setup-java creates JAVA_HOME_<version>_<arch> environment variables
+            TARGET_JAVA_HOME=""
+            if [[ "${{ inputs.target_version }}" == "17" ]]; then
+              TARGET_JAVA_HOME="${JAVA_HOME_17_X64:-$JAVA_HOME}"
+            elif [[ "${{ inputs.target_version }}" == "21" ]]; then
+              TARGET_JAVA_HOME="${JAVA_HOME_21_X64:-$JAVA_HOME}"
+            fi
+            
+            echo "Setting JAVA_HOME to target JDK ${{ inputs.target_version }}: $TARGET_JAVA_HOME"
+            export JAVA_HOME="$TARGET_JAVA_HOME"
+            export PATH="$JAVA_HOME/bin:$PATH"
+            
+            # Verify Java version
+            echo "Java version in use:"
+            java -version
+            
+            # Execute Maven clean compile with test compilation
+            # Capture output to build log file
+            echo ""
+            echo "Executing: mvn clean compile -f ${{ inputs.pom_file }}"
+            echo ""
+            
+            set +e  # Don't exit immediately on error
+            mvn clean compile -f "${{ inputs.pom_file }}" 2>&1 | tee build.log
+            BUILD_EXIT_CODE=$?
+            set -e  # Re-enable exit on error
+            
+            BUILD_END_TIME=$(date +%s)
+            BUILD_DURATION=$((BUILD_END_TIME - BUILD_START_TIME))
+            
+            echo ""
+            echo "End time: $(date -u +"%Y-%m-%dT%H:%M:%SZ")"
+            echo "Build duration: ${BUILD_DURATION} seconds"
+            
+            # Handle build result
+            if [[ $BUILD_EXIT_CODE -eq 0 ]]; then
+              echo ""
+              echo "✓ Build validation PASSED"
+              echo "✓ Project compiled successfully with Java ${{ inputs.target_version }}"
+              echo "✓ Build duration: ${BUILD_DURATION} seconds"
+              echo "=== Build Validation Completed Successfully ==="
+              
+              # Export success status
+              echo "status=success" >> $GITHUB_OUTPUT
+              echo "duration=$BUILD_DURATION" >> $GITHUB_OUTPUT
+            else
+              echo ""
+              echo "✗ Build validation FAILED"
+              echo "✗ Compilation errors detected"
+              echo ""
+              echo "=== Compilation Errors ==="
+              # Extract compilation errors from build log
+              grep -A 5 "\[ERROR\]" build.log || echo "See build.log for full error details"
+              echo ""
+              echo "=== Build Validation Failed ==="
+              
+              # Export failure status
+              echo "status=failed" >> $GITHUB_OUTPUT
+              echo "duration=$BUILD_DURATION" >> $GITHUB_OUTPUT
+              
+              # Fail the workflow with descriptive error message
+              echo "ERROR: Build validation failed. The upgraded code does not compile with Java ${{ inputs.target_version }}."
+              echo "Please review the compilation errors above and the build.log artifact for details."
+              exit 1
+            fi
+          } 2>&1 | tee -a pipeline.log
+      
+      - name: Generate migration report
+        id: generate_report
+        if: always()
+        run: |
+          {
+            echo "=== Migration Report Generation Started ==="
+            echo "Start time: $(date -u +"%Y-%m-%dT%H:%M:%SZ")"
+            
+            # Determine build status for report
+            BUILD_STATUS="${{ steps.build_validation.outputs.status }}"
+            if [[ -z "$BUILD_STATUS" ]]; then
+              # If build validation didn't run or didn't set status, assume failed
+              BUILD_STATUS="failed"
+            fi
+            
+            echo "Build status for report: $BUILD_STATUS"
+            
+            # Generate migration report
+            # Report generation should succeed even if build failed
+            set +e  # Don't exit on error
+            
+            python scripts/generate_report.py \
+              --recipe "${{ steps.analyzer.outputs.recipe_path }}" \
+              --build-log "build.log" \
+              --build-status "$BUILD_STATUS" \
+              --openrewrite-log "openrewrite.log" \
+              --target-version "${{ inputs.target_version }}" \
+              --source-version "8" \
+              --output "migration-report.md" \
+              2>&1 | tee report-generation.log
+            
+            REPORT_EXIT_CODE=$?
+            set -e  # Re-enable exit on error
+            
+            if [[ $REPORT_EXIT_CODE -eq 0 ]]; then
+              echo ""
+              echo "✓ Migration report generated successfully: migration-report.md"
+            else
+              echo ""
+              echo "⚠ Report generation encountered errors (exit code: $REPORT_EXIT_CODE)"
+              echo "⚠ Check report-generation.log for details"
+              # Don't fail the workflow - report generation is informational
+            fi
+            
+            echo "End time: $(date -u +"%Y-%m-%dT%H:%M:%SZ")"
+            echo "=== Migration Report Generation Completed ==="
+          } 2>&1 | tee -a pipeline.log
+      
+      - name: Upload migration report artifact
+        if: always()
+        uses: actions/upload-artifact@v3
+        with:
+          name: migration-report
+          path: migration-report.md
+          retention-days: 90
+      
+      - name: Upload OpenRewrite recipe artifact
+        if: always()
+        uses: actions/upload-artifact@v3
+        with:
+          name: openrewrite-recipe
+          path: ${{ steps.analyzer.outputs.recipe_path }}
+          retention-days: 90
+      
+      - name: Upload OpenRewrite log artifact
+        if: always()
+        uses: actions/upload-artifact@v3
+        with:
+          name: openrewrite-log
+          path: openrewrite.log
+          retention-days: 90
+      
+      - name: Upload build log artifact
+        if: always()
+        uses: actions/upload-artifact@v3
+        with:
+          name: build-log
+          path: build.log
+          retention-days: 90
+      
+      - name: Upload pipeline log artifact
+        if: always()
+        uses: actions/upload-artifact@v3
+        with:
+          name: pipeline-log
+          path: pipeline.log
+          retention-days: 90

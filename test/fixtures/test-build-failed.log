@@ -1,0 +1,36 @@
+[INFO] Scanning for projects...
+[INFO] 
+[INFO] ------------------< com.example:java8-project >-------------------
+[INFO] Building java8-project 1.0-SNAPSHOT
+[INFO] --------------------------------[ jar ]---------------------------------
+[INFO] 
+[INFO] --- maven-clean-plugin:3.1.0:clean (default-clean) @ java8-project ---
+[INFO] Deleting /path/to/project/target
+[INFO] 
+[INFO] --- maven-compiler-plugin:3.8.1:compile (default-compile) @ java8-project ---
+[INFO] Changes detected - recompiling the module!
+[INFO] Compiling 5 source files to /path/to/project/target/classes
+[INFO] -------------------------------------------------------------
+[ERROR] COMPILATION ERROR : 
+[INFO] -------------------------------------------------------------
+[ERROR] /path/to/project/src/main/java/com/example/LegacyCode.java:[15,8] cannot find symbol
+  symbol:   class Date
+  location: class com.example.LegacyCode
+[ERROR] /path/to/project/src/main/java/com/example/LegacyCode.java:[20,25] cannot find symbol
+  symbol:   class SimpleDateFormat
+  location: class com.example.LegacyCode
+[INFO] 2 errors
+[INFO] -------------------------------------------------------------
+[INFO] ------------------------------------------------------------------------
+[INFO] BUILD FAILURE
+[INFO] ------------------------------------------------------------------------
+[INFO] Total time:  2.123 s
+[INFO] Finished at: 2025-01-15T10:30:55Z
+[INFO] ------------------------------------------------------------------------
+[ERROR] Failed to execute goal org.apache.maven.plugins:maven-compiler-plugin:3.8.1:compile (default-compile) on project java8-project: Compilation failure: Compilation failure: 
+[ERROR] /path/to/project/src/main/java/com/example/LegacyCode.java:[15,8] cannot find symbol
+[ERROR]   symbol:   class Date
+[ERROR]   location: class com.example.LegacyCode
+[ERROR] /path/to/project/src/main/java/com/example/LegacyCode.java:[20,25] cannot find symbol
+[ERROR]   symbol:   class SimpleDateFormat
+[ERROR]   location: class com.example.LegacyCode

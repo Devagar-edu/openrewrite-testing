@@ -1,0 +1,19 @@
+---
+type: specs.openrewrite.org/v1beta/recipe
+name: com.pipeline.JavaUpgradeRecipe
+displayName: Java 8 to 17 Upgrade
+description: Automated migration recipe generated for Java 17 upgrade.
+recipeList:
+  - org.openrewrite.java.migrate.UpgradeToJava17
+  - recipe: org.openrewrite.java.migrate.JavaVersion17
+    options:
+      version: 17
+  - org.openrewrite.java.migrate.javax.AddJaxbDependencies
+  - recipe: org.openrewrite.maven.ChangePropertyValue
+    options:
+      key: maven.compiler.source
+      newValue: '17'
+  - recipe: org.openrewrite.maven.ChangePropertyValue
+    options:
+      key: maven.compiler.target
+      newValue: '17'
